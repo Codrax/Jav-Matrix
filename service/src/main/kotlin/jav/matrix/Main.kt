@@ -66,10 +66,11 @@ fun main(args: Array<String>) {
     opts["proxy"]?.let { p -> config = try { config.withProxyUrl(p) } catch (e: IllegalArgumentException) { println(e.message); exitProcess(2) } }
 
     val caps = listOf(MatrixCapability(accounts))
-    if (created || listOf("name", "listen", "proxy").any { it in opts }) DcmConfigFile.save(confFile, config, caps, ask = false)
+    if (created || listOf("name", "listen", "proxy").any { it in opts }) DcmConfigFile.save(confFile, config, caps, ask = true)
     if ("pairing" in opts) { print(config.proxyEntry()); return }
     val identity = TlsIdentity.loadOrCreate(File(dir, "matrix-tls.p12"), "jav-matrix ${config.uuid}")
-    engine = DcmEngine(config, identity, "matrix", caps, saveConfig = { DcmConfigFile.save(confFile, it, caps, ask = false) })
+    engine = DcmEngine(config, identity, "matrix", caps, saveConfig = { DcmConfigFile.save(confFile, it, caps, ask = true) })
+    engine.askThroughClient = true   // "ask" actions are confirmed on the owner's screen by the brain
     if (created) {
         engine.log(LogLevel.INFO, "First start: made a new identity in $confFile")
         println("\nAdd this to the proxy's device list (cap.conf), or paste it in Javy's Settings → Proxy → Manage clients:\n\n" + config.proxyEntry())

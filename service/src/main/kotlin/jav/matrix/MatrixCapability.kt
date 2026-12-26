@@ -1,0 +1,231 @@
+package jav.matrix
+
+import jav.dcm.ActionException
+import jav.dcm.Capability
+import jav.dcm.act
+import jav.dcm.intOr
+import jav.dcm.result
+import jav.dcm.str
+import jav.dcm.strOrNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.concurrent.thread
+
+/**
+ * matrix-accounts.conf (private: passwords and recovery keys), one [section] per account, `default =` on top.
+ *   [me]
+ *   user = @you:matrix.org
+ *   password = …
+ *   recovery_key = EsTc 9ZHg …      (Element's Security Key; a Security Phrase works too)
+ *   # homeserver = https://matrix-client.matrix.org   (else found from the user id)
+ */
+class Accounts(val file: File, private val dataDir: File, private val log: (String) -> Unit) {
+    @Volatile var all: List<MatrixAccount> = emptyList(); private set
+    @Volatile var defaultId = ""; private set
+    @Volatile var problems: List<String> = emptyList(); private set
+    private var stamp = -1L
+
+    init {
+        if (!file.exists()) {
+            file.writeText(TEMPLATE)
+            runCatching { java.nio.file.Files.setPosixFilePermissions(file.toPath(), java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")) }
+        }
+        dataDir.mkdirs()
+        runCatching { java.nio.file.Files.setPosixFilePermissions(dataDir.toPath(), java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")) }
+    }
+
+    /** Reads the file again when it changed; new or changed accounts sign in in the background. */
+    @Synchronized fun reload() {
+        if (file.lastModified() == stamp) return
+        stamp = file.lastModified()
+        val top = mutableMapOf<String, String>(); val sections = linkedMapOf<String, MutableMap<String, String>>()
+        var cur: MutableMap<String, String> = top
+        for (raw in file.readLines()) {
+            val l = raw.trim()
+            if (l.isEmpty() || l.startsWith("#")) continue
+            if (l.startsWith("[") && l.endsWith("]")) { cur = sections.getOrPut(l.drop(1).dropLast(1).trim().lowercase()) { mutableMapOf() }; continue }
+            val i = l.indexOf('='); if (i > 0) cur[l.substring(0, i).trim().lowercase()] = l.substring(i + 1).trim()
+        }
+        val bad = mutableListOf<String>()
+        val configs = sections.mapNotNull { (id, m) ->
+            val user = m["user"]?.takeIf { it.startsWith("@") && ':' in it } ?: run { bad += "[$id]: user must look like @you:server.org"; return@mapNotNull null }
+            val pw = m["password"]?.takeIf { it.isNotEmpty() } ?: run { bad += "[$id]: no password"; return@mapNotNull null }
+            // Owner: no recovery key, no account (messages couldn't be read).
+            val rk = m["recovery_key"]?.takeIf { it.isNotEmpty() } ?: run { bad += "[$id]: no recovery_key: Jav can't read encrypted chats without it, so the account isn't used"; return@mapNotNull null }
+            AccountConfig(id, user, pw, rk, m["homeserver"].orEmpty())
+        }
+        defaultId = top["default"]?.lowercase().orEmpty()
+        problems = bad
+        val old = all.associateBy { it.config }
+        all = configs.map { c -> old[c] ?: MatrixAccount(c, dataDir, log).also { start(it) } }
+    }
+
+    private fun start(a: MatrixAccount) = thread(isDaemon = true, name = "matrix-${a.config.id}") {
+        var wait = 5_000L
+        while (a in all) {
+            if (a.state == null) {
+                try { a.open(); wait = 5_000L } catch (e: Exception) {
+                    val why = e.message ?: "can't reach ${a.config.user.substringAfter(':')} (${e.javaClass.simpleName})"
+                    log("${a.config.id}: $why")
+                    a.problem = why
+                    // A refused account (wrong recovery key, no backup) only tries again when the file changes.
+                    if (e is IllegalStateException) return@thread
+                    Thread.sleep(wait); wait = (wait * 2).coerceAtMost(300_000L); continue
+                }
+            }
+            try { a.sync(if (a.synced) 30_000 else 0); wait = 5_000L }
+            catch (e: MatrixException) {
+                if (e.code == "M_UNKNOWN_TOKEN") { log("${a.config.id}: signed out by the server: ${e.message}"); a.state = null }
+                Thread.sleep(wait); wait = (wait * 2).coerceAtMost(120_000L)
+            } catch (e: Exception) { Thread.sleep(wait); wait = (wait * 2).coerceAtMost(120_000L) }
+        }
+    }
+
+    val default get() = all.firstOrNull { it.config.id == defaultId } ?: all.firstOrNull()
+
+    /** The named account ("work", the user id or a part of it); null name = [fallback]. */
+    fun pick(named: String?, fallback: () -> List<MatrixAccount>): List<MatrixAccount> {
+        reload()
+        if (all.isEmpty()) throw ActionException("no Matrix accounts yet: add one to ${file.name}")
+        val n = named?.trim()?.lowercase()?.removePrefix("my ")?.removeSuffix(" account")?.takeIf { it.isNotEmpty() } ?: return fallback()
+        if (n in setOf("all", "every", "everything", "any")) return all
+        return listOfNotNull(all.firstOrNull { it.config.id == n } ?: all.firstOrNull { it.config.user.equals(n, true) }
+            ?: all.firstOrNull { it.config.id.contains(n) || it.config.user.lowercase().contains(n) })
+            .ifEmpty { throw ActionException("no Matrix account called \"$named\" (accounts: ${all.joinToString { it.config.id }})") }
+    }
+
+    companion object {
+        const val TEMPLATE = """# Jav's Matrix accounts (private: passwords and recovery keys; never share or commit this file).
+# One [section] per account; its name is what you call it. Jav signs in as a new device "Jav" and needs the
+# account's recovery key (Element: Settings → Security → Secure Backup) to read encrypted chats: without one, or with
+# a wrong one, the account isn't used. Jav never resets the backup or the account's keys.
+#
+# default = me
+#
+# [me]
+# user = @you:matrix.org
+# password = your password
+# recovery_key = EsTc 9ZHg …
+# homeserver = https://matrix-client.matrix.org   (optional: found from the user id)
+"""
+    }
+}
+
+/**
+ * The "message" capability (owner): viewaccounts, viewchats {search?, account?, unread?} (latest message first, every
+ * account unless one is named), readchat {chat, account?}, markallasread {account?} (the default account unless one is
+ * named, "all" = every one), send {chat, text, account?} (off by default; the brain asks which chat and confirms the
+ * text on the owner's screen first: `_confirmed`).
+ */
+class MatrixCapability(private val accounts: Accounts) : Capability("message", "Matrix chats", "Read and send the owner's Matrix messages") {
+    private val time = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    private fun ts(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(time)
+    private fun given(a: JsonObject, k: String) = a.strOrNull(k)?.trim()?.takeIf { it.isNotEmpty() && it.lowercase() != "none" }
+
+    override fun unavailableReason(): String? = if (accounts.all.isEmpty()) "no accounts in ${accounts.file.name}" else null
+
+    private fun ready(list: List<MatrixAccount>): List<MatrixAccount> {
+        val ok = list.filter { it.state != null && it.synced }
+        if (ok.isEmpty()) throw ActionException(list.joinToString("; ") { "${it.config.id}: ${it.problem ?: "still loading its chats"}" })
+        return ok
+    }
+
+    private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() || it == ' ' }.trim()
+
+    /** A chat by name (or a person's name for a direct chat), across [list]. */
+    private fun chat(list: List<MatrixAccount>, name: String): Pair<MatrixAccount, Room> {
+        val w = norm(name.removePrefix("#").substringBefore(':').ifEmpty { name })
+        val all = list.flatMap { acc -> acc.rooms.values.map { acc to it } }
+        val named = all.map { (acc, r) -> Triple(acc, r, norm(acc.roomName(r))) }
+        val exact = named.filter { it.third == w || norm(it.second.alias.removePrefix("#").substringBefore(':')) == w }
+        val pool = exact.ifEmpty { named.filter { t -> w.split(' ').all { it in t.third } } }
+            .sortedByDescending { it.second.lastTs }
+        return when {
+            pool.isEmpty() -> throw ActionException("no chat called \"$name\"")
+            pool.size > 1 && exact.size != 1 && pool.map { it.third }.distinct().size > 1 ->
+                throw ActionException("several chats match \"$name\": ${pool.take(6).joinToString { it.third.ifEmpty { "?" } }}. Which one?")
+            else -> pool.first().let { it.first to it.second }
+        }
+    }
+
+    private fun text(acc: MatrixAccount, roomId: String, ev: JsonObject): String? {
+        val (type, c) = acc.open(roomId, ev)
+        return when (type) {
+            "m.room.message" -> when (c.s("msgtype")) {
+                "m.image" -> "[a picture]"; "m.file" -> "[a file: ${c.s("body")}]"; "m.video" -> "[a video]"; "m.audio" -> "[a voice message]"
+                else -> c.s("body")?.let { b -> if (c.o("m.relates_to")?.s("rel_type") == "m.replace") null else b.lines().filterNot { it.startsWith("> ") }.joinToString("\n").trim() }
+            }
+            "m.undecryptable" -> "[can't decrypt: ${c.s("why") ?: "unknown"}]"
+            else -> null
+        }
+    }
+
+    override val actions = mapOf(
+        "viewaccounts" to act { _ ->
+            accounts.reload()
+            result("accounts" to accounts.all.map { a -> buildMap<String, Any?> {
+                put("name", a.config.id); put("user", a.userId)
+                if (a == accounts.default) put("default", true)
+                if (a.problem != null) put("problem", a.problem) else put("chats", a.rooms.size)
+                a.rooms.values.sumOf { it.unread }.takeIf { it > 0 }?.let { put("unread", it) }
+            } }, "problems" to accounts.problems.ifEmpty { null })
+        },
+        "viewchats" to act { a ->
+            val list = ready(accounts.pick(given(a, "account")) { accounts.all })
+            val q = given(a, "search")?.let(::norm)
+            val unreadOnly = a.strOrNull("unread")?.trim()?.lowercase() == "true"
+            val limit = a.intOr("limit", 15).coerceIn(1, 60)
+            val rows = withContext(Dispatchers.IO) {
+                list.flatMap { acc -> acc.rooms.values.filter { !unreadOnly || it.unread > 0 }.map { acc to it } }
+                    .sortedByDescending { it.second.lastTs }
+                    .let { l -> if (q == null) l else l.filter { (acc, r) -> q.split(' ').all { it in norm(acc.roomName(r)) } } }
+                    .take(limit).map { (acc, r) -> buildMap<String, Any?> {
+                        put("chat", acc.roomName(r))
+                        if (r.lastTs > 0) put("last", ts(r.lastTs))
+                        if (r.unread > 0) put("unread", r.unread)
+                        if (r.direct) put("direct", true)
+                        if (list.size > 1) put("account", acc.config.id)
+                    } }
+            }
+            result("chats" to rows, "total" to list.sumOf { it.rooms.size })
+        },
+        "readchat" to act { a ->
+            val (acc, room) = chat(ready(accounts.pick(given(a, "account")) { accounts.all }), a.str("chat"))
+            val limit = a.intOr("limit", 15).coerceIn(1, 50)
+            val lines = withContext(Dispatchers.IO) {
+                acc.messages(room.id, limit * 2).mapNotNull { ev ->
+                    val t = text(acc, room.id, ev) ?: return@mapNotNull null
+                    val sender = ev.s("sender").orEmpty()
+                    mapOf("from" to if (sender == acc.userId) "you" else acc.displayName(sender),
+                        "at" to ((ev["origin_server_ts"] as? JsonPrimitive)?.longOrNull?.let(::ts) ?: ""), "text" to t.take(1500))
+                }.takeLast(limit)
+            }
+            withContext(Dispatchers.IO) { runCatching { acc.markRead(room) } }
+            result("chat" to acc.roomName(room), "account" to acc.config.id, "messages" to lines)
+        },
+        "markallasread" to act { a ->
+            val list = ready(accounts.pick(given(a, "account")) { listOfNotNull(accounts.default) })
+            val done = withContext(Dispatchers.IO) { list.associate { acc ->
+                val unread = acc.rooms.values.filter { it.unread > 0 }
+                unread.forEach { runCatching { acc.markRead(it) } }
+                acc.config.id to unread.size
+            } }
+            result("marked" to done)
+        },
+        "send" to act { a ->
+            if (a["_confirmed"] != JsonPrimitive(true)) throw ActionException("sending needs the owner's OK on a screen (Jav asks first)")
+            val chatName = given(a, "chat") ?: throw ActionException("which chat?")
+            val text = a.str("text").trim().ifEmpty { throw ActionException("the message is empty") }
+            val (acc, room) = chat(ready(accounts.pick(given(a, "account")) { listOfNotNull(accounts.default) + accounts.all }.distinct()), chatName)
+            val id = withContext(Dispatchers.IO) { try { acc.send(room, text) } catch (e: MatrixException) { throw ActionException("not sent: ${e.message}") } }
+            result("sent" to true, "chat" to acc.roomName(room), "account" to acc.config.id, "encrypted" to room.encrypted, "event" to id)
+        },
+    )
+}

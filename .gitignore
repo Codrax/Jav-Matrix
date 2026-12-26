@@ -1,0 +1,26 @@
+.gradle/
+build/
+.kotlin/
+.idea/
+*.iml
+local.properties
+.DS_Store
+# Identity (uuid + pairing key, TLS key), the owner's accounts (passwords, recovery keys) and Jav's devices: private, never commit.
+matrix.conf
+matrix-accounts.conf
+data_matrix/
+*.p12
+
+# Logs and temp data (never committed)
+*.log
+hs_err_pid*.log
+replay_pid*.log
+*.part
+*.tmp
+*.temp
+*.swp
+*~
+tmp/
+temp/
+.cache/
+cache/

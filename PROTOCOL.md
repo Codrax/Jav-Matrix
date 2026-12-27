@@ -12,6 +12,7 @@ Empty arguments mean "not given". `account` = an account's name from matrix-acco
 | `message.attachments` | `chat, account?, limit?` (50 messages) | `chat, count, attachments: [{name, kind picture/file/video/audio, type, size, from, at}]` newest first |
 | `message.saveattachments` | `chat, name?` (words of a file name, or picture / video / audio; `all` = up to 10; empty = the newest), `account?`, `limit?` | `chat, files: [{name, kind, type, size, from, at, base64}]` (≤ 20 MB together; encrypted rooms decrypted: AES-256-CTR, sha256 checked). The brain writes them on the owner's device |
 | `message.markallasread` | `account?` (default: the default account; `all` = every one) | `marked: {account: chats}` |
+| `message.delete` | `chat, text?, account?` | `deleted, chat, account`: the owner's own newest message (or the newest with those words) redacted for everyone. **Off by default** (owner) |
 | `message.send` | `chat, text, account?` (default: the default account) | `sent, chat, account, encrypted, event` — **off by default** |
 
 `message.send` follows its level: at Ask it answers "CONFIRM: …" until sent again with `_confirmed: true` (the owner's Send on screen).

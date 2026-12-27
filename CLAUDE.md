@@ -41,3 +41,5 @@ A `DcmEngine` from `../Jav-DCM` (includeBuild). Build and test in a scratch copy
   voice messages apart from audio files); `message.attachments` lists the recent ones, `message.saveattachments` hands them to the brain
   as base64 (like email attachments). Media through authenticated media (`/_matrix/client/v1/media/download`, Matrix 1.11), else the old
   `/_matrix/media/v3/download`; encrypted ones decrypted with the message's `file` key (`MatrixAccount.decryptFile`, AttachmentTest).
+- `message.delete {chat, text?}` (owner, 2026-12-27: off by default): redacts the owner's own newest message (or the newest with
+  those words) for everyone.

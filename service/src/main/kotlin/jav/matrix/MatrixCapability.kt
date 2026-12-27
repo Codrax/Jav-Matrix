@@ -284,6 +284,20 @@ class MatrixCapability(private val accounts: Accounts) : Capability("message", "
             }
             result("chat" to acc.roomName(room), "files" to files)
         },
+        // Owner: "the ability to delete messages … no by default" (message.delete is off in Jav-DCM's Levels.DEFAULTS; at Ask the
+        // brain shows what goes). The owner's own messages only: the newest one, or the newest whose text has these words.
+        "delete" to act { a ->
+            val (acc, room) = chat(ready(accounts.pick(given(a, "account")) { listOfNotNull(accounts.default) + accounts.all }.distinct()), a.str("chat"))
+            val words = given(a, "text")
+            val (ev, t) = withContext(Dispatchers.IO) {
+                acc.messages(room.id, 60).asReversed().asSequence().filter { it.s("sender") == acc.userId }
+                    .mapNotNull { ev -> text(acc, room.id, ev)?.let { ev to it } }
+                    .firstOrNull { (_, t) -> words == null || jav.dcm.SearchText.matches(t, words) }
+            } ?: throw ActionException(if (words == null) "you haven't written anything lately in ${acc.roomName(room)}" else "none of your recent messages in ${acc.roomName(room)} has \"$words\"")
+            val id = ev.s("event_id") ?: throw ActionException("that message has no id")
+            withContext(Dispatchers.IO) { try { acc.redact(room, id) } catch (e: MatrixException) { throw ActionException("not deleted: ${e.message}") } }
+            result("deleted" to t.take(200), "chat" to acc.roomName(room), "account" to acc.config.id)
+        },
         "markallasread" to act { a ->
             val list = ready(accounts.pick(given(a, "account")) { listOfNotNull(accounts.default) })
             val done = withContext(Dispatchers.IO) { list.associate { acc ->

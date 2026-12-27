@@ -321,6 +321,13 @@ class MatrixAccount(val config: AccountConfig, private val dir: File, private va
         return res.s("event_id").orEmpty()
     }
 
+    /** Removes an event for everyone (a redaction): the owner's own messages (owner: "delete messages", off by default). */
+    fun redact(r: Room, eventId: String, reason: String = "") {
+        val txn = "jav" + System.currentTimeMillis() + Crypto.b64(Crypto.bytes(6))
+        http.put("/_matrix/client/v3/rooms/${Http.enc(r.id)}/redact/${Http.enc(eventId)}/${Http.enc(txn)}",
+            buildJsonObject { if (reason.isNotBlank()) put("reason", reason) })
+    }
+
     /** Our room key into the backup, so the owner's other clients (and Jav after a restart) can read what Jav wrote. */
     private fun backup(roomId: String, out: OutboundSession) {
         val pub = backupPub ?: return; val v = backupVersion ?: return

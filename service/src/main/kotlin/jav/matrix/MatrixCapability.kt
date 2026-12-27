@@ -64,6 +64,10 @@ class Accounts(val file: File, private val dataDir: File, private val log: (Stri
         defaultId = top["default"]?.lowercase().orEmpty()
         problems = bad
         val old = all.associateBy { it.config }
+        // The account list (owner: "see all the accounts"), then each one's sign-in as it goes.
+        log(if (configs.isEmpty()) "No usable accounts in ${file.name}" + (if (bad.isEmpty()) ": add one" else "")
+            else "Accounts (${configs.size}): " + configs.joinToString { "${it.id} ${it.user}" + if (it.id == (defaultId.ifEmpty { configs.first().id })) " (default)" else "" })
+        bad.forEach { log("${file.name}: $it") }
         all = configs.map { c -> old[c] ?: MatrixAccount(c, dataDir, log).also { start(it) } }
     }
 
@@ -71,16 +75,22 @@ class Accounts(val file: File, private val dataDir: File, private val log: (Stri
         var wait = 5_000L
         while (a in all) {
             if (a.state == null) {
-                try { a.open(); wait = 5_000L } catch (e: Exception) {
+                log("${a.config.id}: signing in as ${a.config.user}…")
+                try { a.open(); wait = 5_000L } catch (e: Throwable) {
                     val why = e.message ?: "can't reach ${a.config.user.substringAfter(':')} (${e.javaClass.simpleName})"
-                    log("${a.config.id}: $why")
+                    log("${a.config.id}: sign-in FAILED: $why" + when (e) { is IllegalStateException -> " (fix ${file.name}, then it tries again)"; is Error -> " (this install is broken: update or reinstall it)"; else -> " (trying again in ${wait / 1000} s)" })
+                    if (e is Error && e !is OutOfMemoryError) { a.problem = why; return@thread }   // a broken install: no point retrying
                     a.problem = why
                     // A refused account (wrong recovery key, no backup) only tries again when the file changes.
                     if (e is IllegalStateException) return@thread
                     Thread.sleep(wait); wait = (wait * 2).coerceAtMost(300_000L); continue
                 }
             }
-            try { a.sync(if (a.synced) 30_000 else 0); wait = 5_000L }
+            try {
+                val first = !a.synced
+                a.sync(if (a.synced) 30_000 else 0); wait = 5_000L
+                if (first) log("${a.config.id}: ready · ${a.rooms.size} chats")
+            }
             catch (e: MatrixException) {
                 if (e.code == "M_UNKNOWN_TOKEN") { log("${a.config.id}: signed out by the server: ${e.message}"); a.state = null }
                 Thread.sleep(wait); wait = (wait * 2).coerceAtMost(120_000L)

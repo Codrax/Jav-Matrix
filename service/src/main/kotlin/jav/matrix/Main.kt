@@ -55,8 +55,7 @@ fun main(args: Array<String>) {
         if (runCatching { engine.log(LogLevel.INFO, msg) }.isFailure) println(msg)
     }
     if ("check" in opts) { check(accounts); return }
-    accounts.reload()
-    accounts.problems.forEach { println("matrix-accounts.conf: $it") }
+    accounts.reload()   // lists the accounts and their problems, then signs each in
 
     val confFile = File(dir, "matrix.conf")
     var (config, created) = DcmConfigFile.load(confFile, opts["name"] ?: "matrix")
@@ -103,9 +102,8 @@ fun main(args: Array<String>) {
 
 /** --check: every account signs in, its recovery key is checked against the key backup, then its chats are listed. */
 private fun check(accounts: Accounts) {
-    accounts.reload()
-    accounts.problems.forEach { println("matrix-accounts.conf: $it") }
-    if (accounts.all.isEmpty()) { println("No usable accounts in ${accounts.file}"); return }
+    accounts.reload()   // lists the accounts and their problems, then signs each in
+    if (accounts.all.isEmpty()) return
     val deadline = System.currentTimeMillis() + 90_000
     while (System.currentTimeMillis() < deadline && accounts.all.any { it.problem == "starting" || (it.state != null && !it.synced) }) Thread.sleep(500)
     for (a in accounts.all) {

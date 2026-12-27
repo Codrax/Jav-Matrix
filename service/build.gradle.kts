@@ -30,7 +30,7 @@ compose.desktop {
             targetFormats(TargetFormat.Deb, TargetFormat.Msi)
             packageName = "jav-matrix"
             packageVersion = JAV_VERSION
-            modules("java.management")
+            modules("java.management", "java.net.http", "jdk.crypto.ec", "java.xml")   // java.net.http: the HTTP client (its absence crashed the 0.1.x releases)
         }
     }
 }

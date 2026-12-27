@@ -82,6 +82,7 @@ class MatrixAccount(val config: AccountConfig, private val dir: File, private va
             state = null
             throw IllegalStateException(e.message ?: "the recovery key doesn't work")
         }
+        log("${config.id}: recovery key ok, the key backup is open")
         dir.mkdirs()
         stateFile.writeText(MJson.encodeToString(DeviceState.serializer(), st))
         runCatching { java.nio.file.Files.setPosixFilePermissions(stateFile.toPath(), java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")) }

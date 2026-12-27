@@ -66,7 +66,10 @@ fun main(args: Array<String>) {
     opts["proxy"]?.let { p -> config = try { config.withProxyUrl(p) } catch (e: IllegalArgumentException) { println(e.message); exitProcess(2) } }
 
     val caps = listOf(MatrixCapability(accounts))
-    if (created || listOf("name", "listen", "proxy").any { it in opts }) DcmConfigFile.save(confFile, config, caps, ask = true)
+    // Rewritten when an action isn't in the file yet (owner: every action listed, commented with its default), keeping the values set.
+    val listed = confFile.takeIf { it.isFile }?.readText().orEmpty()
+    val missing = caps.any { c -> c.actions.keys.any { "${c.id}.$it=" !in listed } }
+    if (created || missing || listOf("name", "listen", "proxy").any { it in opts }) DcmConfigFile.save(confFile, config, caps, ask = true)
     if ("pairing" in opts) { print(config.proxyEntry()); return }
     val identity = TlsIdentity.loadOrCreate(File(dir, "matrix-tls.p12"), "jav-matrix ${config.uuid}")
     engine = DcmEngine(config, identity, "matrix", caps, saveConfig = { DcmConfigFile.save(confFile, it, caps, ask = true) })

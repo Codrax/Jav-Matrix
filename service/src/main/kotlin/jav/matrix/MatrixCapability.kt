@@ -149,7 +149,8 @@ class MatrixCapability(private val accounts: Accounts) : Capability("message", "
         return ok
     }
 
-    private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() || it == ' ' }.trim()
+    /** Names compared the forgiving way (owner: case, spaces, symbols, accents, "&" / "and" don't matter): jav.dcm.SearchText. */
+    private fun norm(s: String) = jav.dcm.SearchText.key(s)
 
     /** A chat by name (or a person's name for a direct chat), across [list]. */
     private fun chat(list: List<MatrixAccount>, name: String): Pair<MatrixAccount, Room> {
@@ -157,12 +158,12 @@ class MatrixCapability(private val accounts: Accounts) : Capability("message", "
         val all = list.flatMap { acc -> acc.rooms.values.map { acc to it } }
         val named = all.map { (acc, r) -> Triple(acc, r, norm(acc.roomName(r))) }
         val exact = named.filter { it.third == w || norm(it.second.alias.removePrefix("#").substringBefore(':')) == w }
-        val pool = exact.ifEmpty { named.filter { t -> w.split(' ').all { it in t.third } } }
+        val pool = exact.ifEmpty { named.filter { t -> jav.dcm.SearchText.matches(t.third, name) } }
             .sortedByDescending { it.second.lastTs }
         return when {
             pool.isEmpty() -> throw ActionException("no chat called \"$name\"")
             pool.size > 1 && exact.size != 1 && pool.map { it.third }.distinct().size > 1 ->
-                throw ActionException("several chats match \"$name\": ${pool.take(6).joinToString { it.third.ifEmpty { "?" } }}. Which one?")
+                throw ActionException("several chats match \"$name\": ${pool.take(6).joinToString { it.first.roomName(it.second).ifEmpty { "?" } }}. Which one?")
             else -> pool.first().let { it.first to it.second }
         }
     }
@@ -191,13 +192,13 @@ class MatrixCapability(private val accounts: Accounts) : Capability("message", "
         },
         "viewchats" to act { a ->
             val list = ready(accounts.pick(given(a, "account")) { accounts.all })
-            val q = given(a, "search")?.let(::norm)
+            val q = given(a, "search")
             val unreadOnly = a.strOrNull("unread")?.trim()?.lowercase() == "true"
             val limit = a.intOr("limit", 15).coerceIn(1, 60)
             val rows = withContext(Dispatchers.IO) {
                 list.flatMap { acc -> acc.rooms.values.filter { !unreadOnly || it.unread > 0 }.map { acc to it } }
                     .sortedByDescending { it.second.lastTs }
-                    .let { l -> if (q == null) l else l.filter { (acc, r) -> q.split(' ').all { it in norm(acc.roomName(r)) } } }
+                    .let { l -> if (q == null) l else l.filter { (acc, r) -> jav.dcm.SearchText.matches(acc.roomName(r), q) } }
                     .take(limit).map { (acc, r) -> buildMap<String, Any?> {
                         put("chat", acc.roomName(r))
                         if (r.lastTs > 0) put("last", ts(r.lastTs))

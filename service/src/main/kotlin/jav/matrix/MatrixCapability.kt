@@ -31,6 +31,8 @@ class Accounts(val file: File, private val dataDir: File, private val log: (Stri
     @Volatile var defaultId = ""; private set
     @Volatile var problems: List<String> = emptyList(); private set
     private var stamp = -1L
+    /** New messages from others, every account (Main batches them into notifications). */
+    @Volatile var onNew: ((MatrixAccount, Room, JsonObject) -> Unit)? = null
 
     init {
         if (!file.exists()) {
@@ -68,7 +70,7 @@ class Accounts(val file: File, private val dataDir: File, private val log: (Stri
         log(if (configs.isEmpty()) "No usable accounts in ${file.name}" + (if (bad.isEmpty()) ": add one" else "")
             else "Accounts (${configs.size}): " + configs.joinToString { "${it.id} ${it.user}" + if (it.id == (defaultId.ifEmpty { configs.first().id })) " (default)" else "" })
         bad.forEach { log("${file.name}: $it") }
-        all = configs.map { c -> old[c] ?: MatrixAccount(c, dataDir, log).also { start(it) } }
+        all = configs.map { c -> old[c] ?: MatrixAccount(c, dataDir, log).also { acc -> acc.onNew = { r, e -> onNew?.invoke(acc, r, e) }; start(acc) } }
     }
 
     private fun start(a: MatrixAccount) = thread(isDaemon = true, name = "matrix-${a.config.id}") {

@@ -6,6 +6,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import jav.dcm.DcmConfigFile
 import jav.dcm.DcmEngine
+import jav.dcm.NotifySettings
 import jav.dcm.LogLevel
 import jav.dcm.debugui.DcmDebugScreen
 import jav.link.TlsIdentity
@@ -65,13 +66,16 @@ fun main(args: Array<String>) {
     opts["proxy"]?.let { p -> config = try { config.withProxyUrl(p) } catch (e: IllegalArgumentException) { println(e.message); exitProcess(2) } }
 
     val caps = listOf(MatrixCapability(accounts))
+    // New messages → the proxy's notification bucket (owner): [notifications] enabled / every in matrix.conf.
+    val notes = NotifySettings.load(confFile, defaultEvery = "1m")
+    fun extra() = NotifySettings.load(confFile, defaultEvery = "1m").section("New chat messages")
     // Rewritten when an action isn't in the file yet (owner: every action listed, commented with its default), keeping the values set.
     val listed = confFile.takeIf { it.isFile }?.readText().orEmpty()
-    val missing = caps.any { c -> c.actions.keys.any { "${c.id}.$it=" !in listed } }
-    if (created || missing || listOf("name", "listen", "proxy").any { it in opts }) DcmConfigFile.save(confFile, config, caps, ask = true)
+    val missing = caps.any { c -> c.actions.keys.any { "${c.id}.$it=" !in listed } } || "[notifications]" !in listed
+    if (created || missing || listOf("name", "listen", "proxy").any { it in opts }) DcmConfigFile.save(confFile, config, caps, ask = true, extra = extra())
     if ("pairing" in opts) { print(config.proxyEntry()); return }
     val identity = TlsIdentity.loadOrCreate(File(dir, "matrix-tls.p12"), "jav-matrix ${config.uuid}")
-    engine = DcmEngine(config, identity, "matrix", caps, saveConfig = { DcmConfigFile.save(confFile, it, caps, ask = true) })
+    engine = DcmEngine(config, identity, "matrix", caps, saveConfig = { DcmConfigFile.save(confFile, it, caps, ask = true, extra = extra()) })
     engine.askThroughClient = true   // "ask" actions are confirmed on the owner's screen by the brain
     if (created) {
         engine.log(LogLevel.INFO, "First start: made a new identity in $confFile")
@@ -84,6 +88,7 @@ fun main(args: Array<String>) {
     }
     engine.start()
     Runtime.getRuntime().addShutdownHook(Thread { engine.close() })
+    if (notes.enabled) watchMessages(accounts, engine, notes) else engine.log(LogLevel.INFO, "Notifications off ([notifications] in matrix.conf)")
 
     opts["render-png"]?.let { out ->
         Thread.sleep(3_000)
@@ -122,4 +127,39 @@ private fun parseArgs(args: Array<String>): Map<String, String> {
         if (a in flags || a == "h") { out[if (a == "h") "help" else a] = ""; i++ } else { out[a] = args.getOrElse(i + 1) { "" }; i += 2 }
     }
     return out
+}
+
+/**
+ * New chat messages as notifications (owner: "matrix client can push to the notification stack when something new
+ * happens … pick how often to check"): the sync sees them as they come; every [NotifySettings.every] what came is pushed,
+ * one notification per chat ("New message from Ana" with its text, or "3 new messages in Family").
+ */
+internal fun watchMessages(accounts: Accounts, engine: DcmEngine, notes: NotifySettings) {
+    val pending = mutableListOf<Triple<MatrixAccount, Room, kotlinx.serialization.json.JsonObject>>()
+    accounts.onNew = { a, r, e -> synchronized(pending) { pending += Triple(a, r, e) } }
+    engine.log(LogLevel.INFO, "Notifications on: new messages sent every ${notes.every}")
+    kotlin.concurrent.thread(isDaemon = true, name = "matrix-notify") {
+        while (true) {
+            Thread.sleep(notes.everyMs)
+            val batch = synchronized(pending) { pending.toList().also { pending.clear() } }
+            for ((key, evs) in batch.groupBy { it.first.config.id to it.second.id }) {
+                val (a, room, last) = evs.last()
+                runCatching {
+                    fun s(o: kotlinx.serialization.json.JsonObject?, k: String) = (o?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.content
+                    val (_, content) = a.open(room.id, last)
+                    val body = s(content, "body")?.take(300) ?: "(an encrypted message)"
+                    val who = a.displayName(s(last, "sender").orEmpty())
+                    val chat = a.roomName(room)
+                    val title = when {
+                        evs.size > 1 -> "${evs.size} new messages in $chat"
+                        room.direct -> "New message from $who"
+                        else -> "New message from $who in $chat"
+                    }
+                    engine.notify("message", title, (if (evs.size > 1) "$who: " else "") + body + if (accounts.all.size > 1) " (${key.first})" else "",
+                        key = s(last, "event_id").orEmpty(), at = (last["origin_server_ts"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull() ?: System.currentTimeMillis())
+                    engine.log(LogLevel.INFO, "${key.first}: $title")
+                }.onFailure { engine.log(LogLevel.DEBUG, "notification for ${room.id} failed: ${it.message}") }
+            }
+        }
+    }
 }

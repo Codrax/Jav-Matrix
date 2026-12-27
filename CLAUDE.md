@@ -33,3 +33,8 @@ A `DcmEngine` from `../Jav-DCM` (includeBuild). Build and test in a scratch copy
 - matrix.conf, matrix-accounts.conf, data_matrix/ (access tokens, device keys), *.p12: private, gitignored. Never commit.
 - **Untested against a real homeserver** (no test account): the crypto is checked by round trips, the RFC 5869 HKDF
   vector and Bob's side of Olm written in the test.
+- **Notifications** (owner: "push to the notification stack when something new happens … pick how often to check and
+  enable/disable this altogether for each module in the conf"): `[notifications] enabled=on|off, every=30s|5m|1h` in
+  matrix.conf (Jav-DCM `NotifySettings`, written into the file when missing); new messages from others (seen by the sync, batched per chat every 1 min by default), pushed with `DcmEngine.notify` into the
+  proxy's bucket (Jav-CAP), where the brains read them for recaps.
+

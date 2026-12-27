@@ -170,8 +170,12 @@ class MatrixAccount(val config: AccountConfig, private val dir: File, private va
 
     private val filter = """{"room":{"timeline":{"limit":1},"state":{"lazy_load_members":true,"types":["m.room.name","m.room.canonical_alias","m.room.encryption","m.room.member"]},"ephemeral":{"not_types":["*"]},"account_data":{"not_types":["*"]}},"presence":{"not_types":["*"]},"account_data":{"types":["m.direct"]}}"""
 
+    /** A new message from someone else (after the first sync): for the notifications. */
+    @Volatile var onNew: ((Room, JsonObject) -> Unit)? = null
+
     /** One /sync; [waitMs] = how long the server may wait for news. */
     fun sync(waitMs: Long) {
+        val wasSynced = since != null
         val q = mutableMapOf("filter" to filter, "timeout" to waitMs.toString())
         since?.let { q["since"] = it } ?: run { q["full_state"] = "true" }
         val r = http.get("/_matrix/client/v3/sync", q, timeoutS = waitMs / 1000 + 30)
@@ -198,6 +202,10 @@ class MatrixAccount(val config: AccountConfig, private val dir: File, private va
             }
             (o.o("timeline")?.get("events") as? JsonArray)?.lastOrNull()?.jsonObject?.let { last ->
                 (last["origin_server_ts"] as? JsonPrimitive)?.longOrNull?.let { if (it >= room.lastTs) { room.lastTs = it; room.lastEventId = last.s("event_id").orEmpty() } }
+            }
+            if (wasSynced) (o.o("timeline")?.get("events") as? JsonArray)?.forEach { e ->
+                val ev = e as? JsonObject ?: return@forEach
+                if (ev.s("type") in setOf("m.room.message", "m.room.encrypted") && ev.s("sender") != userId) runCatching { onNew?.invoke(room, ev) }
             }
         }
         r.o("rooms")?.o("leave")?.keys?.forEach { rooms.remove(it) }

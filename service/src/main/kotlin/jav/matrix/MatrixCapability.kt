@@ -172,13 +172,43 @@ class MatrixCapability(private val accounts: Accounts) : Capability("message", "
         val (type, c) = acc.open(roomId, ev)
         return when (type) {
             "m.room.message" -> when (c.s("msgtype")) {
-                "m.image" -> "[a picture]"; "m.file" -> "[a file: ${c.s("body")}]"; "m.video" -> "[a video]"; "m.audio" -> "[a voice message]"
+                "m.image" -> "[a picture: ${fileName(c)}]"; "m.file" -> "[a file: ${fileName(c)}]"; "m.video" -> "[a video: ${fileName(c)}]"
+                "m.audio" -> "[${if (c.o("org.matrix.msc3245.voice") != null) "a voice message" else "an audio file"}: ${fileName(c)}]"
                 else -> c.s("body")?.let { b -> if (c.o("m.relates_to")?.s("rel_type") == "m.replace") null else b.lines().filterNot { it.startsWith("> ") }.joinToString("\n").trim() }
             }
             "m.undecryptable" -> "[can't decrypt: ${c.s("why") ?: "unknown"}]"
             else -> null
         }
     }
+
+    private companion object {
+        /** Files handed to the brain at once (base64 in one reply), like email attachments. */
+        const val MAX_BYTES = 20 shl 20
+        const val MAX_COUNT = 10
+    }
+
+    /** A file message's name: `filename` (when the body is a caption), else the body. */
+    private fun fileName(c: JsonObject): String = (c.s("filename") ?: c.s("body"))?.trim()?.lineSequence()?.firstOrNull()?.take(120)?.ifEmpty { null } ?: "file"
+
+    private class Attachment(val name: String, val kind: String, val bytes: Long?, val mime: String?, val from: String, val at: String, val content: JsonObject)
+
+    /** The files in a chat's last [window] messages, newest first. */
+    private fun attachments(acc: MatrixAccount, room: Room, window: Int): List<Attachment> = acc.messages(room.id, window).mapNotNull { ev ->
+        val (type, c) = acc.open(room.id, ev)
+        val kind = when (c.s("msgtype")) { "m.image" -> "picture"; "m.file" -> "file"; "m.video" -> "video"; "m.audio" -> "audio"; else -> null }
+        if (type != "m.room.message" || kind == null || (c.o("file") == null && c.s("url") == null)) return@mapNotNull null
+        val sender = ev.s("sender").orEmpty()
+        val info = c.o("info")
+        Attachment(fileName(c), kind, (info?.get("size") as? JsonPrimitive)?.longOrNull, info?.s("mimetype"),
+            if (sender == acc.userId) "you" else acc.displayName(sender), (ev["origin_server_ts"] as? JsonPrimitive)?.longOrNull?.let(::ts) ?: "", c)
+    }.reversed()
+
+    private fun Attachment.info() = buildMap<String, Any?> {
+        put("name", name); put("kind", kind); put("from", from); put("at", at)
+        mime?.let { put("type", it) }; bytes?.let { put("size", readable(it)) }
+    }
+
+    private fun readable(b: Long) = when { b >= 1 shl 30 -> "%.1f GB".format(b / 1073741824.0); b >= 1 shl 20 -> "%.1f MB".format(b / 1048576.0); b >= 1024 -> "${b / 1024} KB"; else -> "$b bytes" }
 
     override val actions = mapOf(
         "viewaccounts" to act { _ ->
@@ -222,6 +252,37 @@ class MatrixCapability(private val accounts: Accounts) : Capability("message", "
             }
             withContext(Dispatchers.IO) { runCatching { acc.markRead(room) } }
             result("chat" to acc.roomName(room), "account" to acc.config.id, "messages" to lines)
+        },
+        // Owner: "can I download files from matrix?": what was sent in a chat, and the files themselves.
+        "attachments" to act { a ->
+            val (acc, room) = chat(ready(accounts.pick(given(a, "account")) { accounts.all }), a.str("chat"))
+            val list = withContext(Dispatchers.IO) { attachments(acc, room, a.intOr("limit", 50).coerceIn(1, 200)) }
+            result("chat" to acc.roomName(room), "count" to list.size, "attachments" to list.take(20).map { it.info() })
+        },
+        // The files (base64): the brain writes them on the device the owner is at (~/Downloads), as for email attachments.
+        // name: one file's name (words of it), "all" = every file of the last messages; empty = the newest one.
+        "saveattachments" to act { a ->
+            val (acc, room) = chat(ready(accounts.pick(given(a, "account")) { accounts.all }), a.str("chat"))
+            val want = given(a, "name")
+            val files = withContext(Dispatchers.IO) {
+                val all = attachments(acc, room, a.intOr("limit", 50).coerceIn(1, 200))
+                if (all.isEmpty()) throw ActionException("no files in the last messages of ${acc.roomName(room)}")
+                val pick = when {
+                    want == null -> all.take(1)
+                    want.lowercase() in setOf("all", "everything", "all of them") -> all.take(MAX_COUNT)
+                    else -> all.filter { jav.dcm.SearchText.matches(it.name, want) }.ifEmpty {
+                        all.filter { it.kind == want.lowercase().removeSuffix("s").replace("photo", "picture").replace("image", "picture") }.take(1) }
+                        .ifEmpty { throw ActionException("no file called \"$want\" (the chat has: ${all.take(8).joinToString { it.name }})") }
+                }
+                var total = 0
+                pick.map { f ->
+                    val data = try { acc.media(f.content, MAX_BYTES - total) } catch (e: MatrixException) {
+                        throw ActionException(if (e.code == "M_TOO_LARGE") "${f.name} is too large together with the others (over ${MAX_BYTES shr 20} MB): save it alone" else "couldn't get ${f.name}: ${e.message}") }
+                    total += data.size
+                    f.info() + ("base64" to java.util.Base64.getEncoder().encodeToString(data))
+                }
+            }
+            result("chat" to acc.roomName(room), "files" to files)
         },
         "markallasread" to act { a ->
             val list = ready(accounts.pick(given(a, "account")) { listOfNotNull(accounts.default) })

@@ -256,6 +256,34 @@ class MatrixAccount(val config: AccountConfig, private val dir: File, private va
         } catch (e: CryptoException) { "m.undecryptable" to buildJsonObject { put("why", e.message ?: "") } }
     }
 
+    /**
+     * A message's file (m.file / m.image / m.video / m.audio content): downloaded from the media repository (authenticated
+     * media first, the old unauthenticated path for servers before Matrix 1.11) and, in an encrypted room, decrypted with the
+     * key in the message (`file`: AES-256-CTR, the SHA-256 checked).
+     */
+    fun media(c: JsonObject, max: Int): ByteArray {
+        val file = c.o("file")
+        val url = (file?.s("url") ?: c.s("url")) ?: throw MatrixException(404, "M_NOT_FOUND", "the message has no file")
+        val (server, id) = url.removePrefix("mxc://").split('/', limit = 2).takeIf { url.startsWith("mxc://") && it.size == 2 }
+            ?: throw MatrixException(400, "M_INVALID", "not a Matrix file address: $url")
+        val tail = "${Http.enc(server)}/${Http.enc(id)}"
+        val data = try { http.bytes("/_matrix/client/v1/media/download/$tail", max) }
+            catch (e: MatrixException) { if (e.status == 404 || e.status == 400 || e.code == "M_UNRECOGNIZED") http.bytes("/_matrix/media/v3/download/$tail", max) else throw e }
+        return if (file == null) data else decryptFile(file, data)
+    }
+
+    companion object {
+        /** An encrypted attachment (`file` of the message: JWK key, iv, sha256 of the ciphertext) → the plain file. */
+        fun decryptFile(file: JsonObject, data: ByteArray): ByteArray {
+            val key = file.o("key")?.s("k")?.let(Crypto::unb64) ?: throw MatrixException(400, "M_INVALID", "the file's key is missing")
+            val iv = file.s("iv")?.let(Crypto::unb64) ?: throw MatrixException(400, "M_INVALID", "the file's iv is missing")
+            file.o("hashes")?.s("sha256")?.let { want ->
+                if (!Crypto.sha256(data).contentEquals(Crypto.unb64(want))) throw MatrixException(400, "M_INVALID", "the file doesn't match its hash (damaged or changed)")
+            }
+            return Crypto.aesCtr(key, iv, data)
+        }
+    }
+
     /** The latest [limit] events of a room, oldest first. */
     fun messages(roomId: String, limit: Int): List<JsonObject> {
         val r = http.get("/_matrix/client/v3/rooms/${Http.enc(roomId)}/messages", mapOf("dir" to "b", "limit" to limit.toString(),

@@ -49,6 +49,24 @@ class Http(val base: String, @Volatile var token: String? = null) {
     }
 
     fun get(path: String, query: Map<String, String> = emptyMap(), timeoutS: Long = 40) = call("GET", path, null, query, timeoutS)
+
+    /** A file (media download): its bytes, up to [max]; errors as [MatrixException] with the status. */
+    fun bytes(path: String, max: Int, timeoutS: Long = 120): ByteArray {
+        val b = HttpRequest.newBuilder(URI.create(base.trimEnd('/') + path)).timeout(Duration.ofSeconds(timeoutS))
+            .header("User-Agent", "Jav/0.1 (voice assistant)").GET()
+        token?.let { b.header("Authorization", "Bearer $it") }
+        val r = client.send(b.build(), HttpResponse.BodyHandlers.ofInputStream())
+        r.body().use { input ->
+            if (r.statusCode() !in 200..299) {
+                val o = runCatching { MJson.parseToJsonElement(String(input.readNBytes(64 shl 10))).jsonObject }.getOrElse { JsonObject(emptyMap()) }
+                throw MatrixException(r.statusCode(), (o["errcode"] as? JsonPrimitive)?.contentOrNull ?: "HTTP_${r.statusCode()}",
+                    (o["error"] as? JsonPrimitive)?.contentOrNull ?: "${r.statusCode()} from the media server")
+            }
+            val data = input.readNBytes(max + 1)
+            if (data.size > max) throw MatrixException(413, "M_TOO_LARGE", "the file is over ${max shr 20} MB")
+            return data
+        }
+    }
     fun post(path: String, body: JsonElement) = call("POST", path, body)
     fun put(path: String, body: JsonElement, query: Map<String, String> = emptyMap()) = call("PUT", path, body, query)
 

@@ -37,4 +37,7 @@ A `DcmEngine` from `../Jav-DCM` (includeBuild). Build and test in a scratch copy
   enable/disable this altogether for each module in the conf"): `[notifications] enabled=on|off, every=30s|5m|1h` in
   matrix.conf (Jav-DCM `NotifySettings`, written into the file when missing); new messages from others (seen by the sync, batched per chat every 1 min by default), pushed with `DcmEngine.notify` into the
   proxy's bucket (Jav-CAP), where the brains read them for recaps.
-
+- **Files** (owner, 2026-12-27: "can I download files from matrix?"): readchat names them ("[a file: report.pdf]", "[a picture: …]",
+  voice messages apart from audio files); `message.attachments` lists the recent ones, `message.saveattachments` hands them to the brain
+  as base64 (like email attachments). Media through authenticated media (`/_matrix/client/v1/media/download`, Matrix 1.11), else the old
+  `/_matrix/media/v3/download`; encrypted ones decrypted with the message's `file` key (`MatrixAccount.decryptFile`, AttachmentTest).

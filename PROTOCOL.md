@@ -9,6 +9,8 @@ Empty arguments mean "not given". `account` = an account's name from matrix-acco
 | `message.viewaccounts` | – | `accounts: [{name, user, default?, chats?, unread?, problem?}]`, `problems?` |
 | `message.viewchats` | `search?` (words in the chat's name), `account?` (default: every account), `unread?` ("true"), `limit?` (15) | `chats: [{chat, last, unread?, direct?, account?}]` latest message first, `total` |
 | `message.readchat` | `chat, account?` (default: every account), `limit?` (15) | `chat, account, messages: [{from ("you" for the owner), at, text}]` oldest first, decrypted; marks the chat read |
+| `message.attachments` | `chat, account?, limit?` (50 messages) | `chat, count, attachments: [{name, kind picture/file/video/audio, type, size, from, at}]` newest first |
+| `message.saveattachments` | `chat, name?` (words of a file name, or picture / video / audio; `all` = up to 10; empty = the newest), `account?`, `limit?` | `chat, files: [{name, kind, type, size, from, at, base64}]` (≤ 20 MB together; encrypted rooms decrypted: AES-256-CTR, sha256 checked). The brain writes them on the owner's device |
 | `message.markallasread` | `account?` (default: the default account; `all` = every one) | `marked: {account: chats}` |
 | `message.send` | `chat, text, account?` (default: the default account) | `sent, chat, account, encrypted, event` — **off by default** |
 

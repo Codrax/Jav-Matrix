@@ -12,5 +12,5 @@ Empty arguments mean "not given". `account` = an account's name from matrix-acco
 | `message.markallasread` | `account?` (default: the default account; `all` = every one) | `marked: {account: chats}` |
 | `message.send` | `chat, text, account?` (default: the default account) | `sent, chat, account, encrypted, event` — **off by default** |
 
-`message.send` needs `_confirmed: true`, which the brain adds once the owner pressed Send on their screen.
+`message.send` follows its level: at Ask it answers "CONFIRM: …" until sent again with `_confirmed: true` (the owner's Send on screen).
 Messages Jav can't decrypt yet (their key isn't in the backup) read as "[can't decrypt: …]".

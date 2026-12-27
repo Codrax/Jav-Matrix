@@ -29,7 +29,7 @@ A `DcmEngine` from `../Jav-DCM` (includeBuild). Build and test in a scratch copy
   Olm pre-key messages with every verified-signature device in the room, and put in the backup.
 - Jav's device signs itself with the self-signing key from secret storage, so it shows as verified.
 - viewchats / readchat cover every account unless one is named; markallasread and send use the default account.
-- message.send is off by default (Jav-DCM `Levels.DEFAULTS`) and needs `_confirmed` (the owner's Send on screen).
+- message.send is off by default (Jav-DCM `Levels.DEFAULTS`); its level decides: Ask = the brain's popup, Enable = at once.
 - matrix.conf, matrix-accounts.conf, data_matrix/ (access tokens, device keys), *.p12: private, gitignored. Never commit.
 - **Untested against a real homeserver** (no test account): the crypto is checked by round trips, the RFC 5869 HKDF
   vector and Bob's side of Olm written in the test.

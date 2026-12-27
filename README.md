@@ -9,8 +9,8 @@ messages?", "what did Ana say?", "mark everything as read", "send Ana a message 
 - **The recovery key is required.** Jav reads room keys from your key backup, which needs your recovery key (Element:
   Settings → Security → Secure Backup). Without it, or with a wrong one, Jav doesn't use the account and signs its
   device out again. Jav never resets your backup or your keys.
-- **Sending is off by default** and, once on, Jav always shows the message on your screen with Send / Don't send
-  first. Room keys for what Jav sends go to the room's devices (Olm) and into your backup.
+- **Sending is off by default.** At Ask, Jav shows the message on your screen with Send / Don't send first; at Enable it
+  sends at once. Room keys for what Jav sends go to the room's devices (Olm) and into your backup.
 - No Matrix library: the encryption (Megolm, Olm, secret storage, the key backup) is written on the JDK's own X25519,
   Ed25519, AES and HMAC.
 

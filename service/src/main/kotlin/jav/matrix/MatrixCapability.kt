@@ -133,8 +133,8 @@ class Accounts(val file: File, private val dataDir: File, private val log: (Stri
 /**
  * The "message" capability (owner): viewaccounts, viewchats {search?, account?, unread?} (latest message first, every
  * account unless one is named), readchat {chat, account?}, markallasread {account?} (the default account unless one is
- * named, "all" = every one), send {chat, text, account?} (off by default; the brain asks which chat and confirms the
- * text on the owner's screen first: `_confirmed`).
+ * named, "all" = every one), send {chat, text, account?} (off by default; at Ask the brain shows the text on the owner's
+ * screen first, at Enable it's sent at once).
  */
 class MatrixCapability(private val accounts: Accounts) : Capability("message", "Matrix chats", "Read and send the owner's Matrix messages") {
     private val time = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
@@ -232,7 +232,6 @@ class MatrixCapability(private val accounts: Accounts) : Capability("message", "
             result("marked" to done)
         },
         "send" to act { a ->
-            if (a["_confirmed"] != JsonPrimitive(true)) throw ActionException("sending needs the owner's OK on a screen (Jav asks first)")
             val chatName = given(a, "chat") ?: throw ActionException("which chat?")
             val text = a.str("text").trim().ifEmpty { throw ActionException("the message is empty") }
             val (acc, room) = chat(ready(accounts.pick(given(a, "account")) { listOfNotNull(accounts.default) + accounts.all }.distinct()), chatName)

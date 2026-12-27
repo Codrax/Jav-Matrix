@@ -20,8 +20,8 @@ import kotlin.system.exitProcess
 private const val USAGE = """
 Jav Matrix: the owner's Matrix chats (end-to-end encrypted ones too), for every brain.
 It links to the proxy (CAP) like a device and offers the "message" capability: view accounts and chats, read a chat,
-mark all as read; send (off until switched on in matrix.conf's [levels], and always confirmed on the owner's screen by
-Jav first). Each account needs its recovery key: Jav reads room keys from the account's key backup.
+mark all as read; send (off until switched on in matrix.conf's [levels]: ask = confirmed on the owner's screen by Jav
+first, on = sent at once). Each account needs its recovery key: Jav reads room keys from the account's key backup.
 
   --dir <folder>          where matrix.conf (+ its TLS identity), matrix-accounts.conf (the accounts, hand-edited) and
                           data_matrix/ (Jav's device per account) live (default: the current folder)
